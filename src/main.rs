@@ -378,12 +378,12 @@ fn write_unread_entries(unread_entries: &[UnreadEntry]) -> anyhow::Result<()> {
 #[derive(Debug)]
 struct Config {
     feeds: Vec<Feed>,
-    open_url_command: Option<String>,
+    open_with_command: Option<String>,
 }
 
 impl Config {
     fn open_url(&self, url: &str) -> anyhow::Result<()> {
-        let status = match &self.open_url_command {
+        let status = match &self.open_with_command {
             Some(command) => process::Command::new("sh")
                 .arg("-c")
                 .arg(format!("{command} {url}"))
@@ -418,7 +418,7 @@ impl Config {
         })?;
         let reader = BufReader::new(config_file);
         let mut feeds = Vec::new();
-        let mut open_url_command = None;
+        let mut open_with_command = None;
         for (line_number, line) in reader.lines().enumerate().map(|(i, l)| (i + 1, l)) {
             let line = line?;
             // Remove comments and trim whitespace
@@ -446,18 +446,18 @@ impl Config {
                         shell_command: shell_command.to_string(),
                     });
                 }
-                "open-url" => {
-                    if open_url_command.is_some() {
-                        bail!("Duplicate open-url command ({line_number})");
+                "open-with" => {
+                    if open_with_command.is_some() {
+                        bail!("Duplicate open-with command ({line_number})");
                     }
-                    open_url_command = Some(args.to_string());
+                    open_with_command = Some(args.to_string());
                 }
                 _ => bail!("Invalid command ({line_number}): {command}"),
             }
         }
         Ok(Self {
             feeds,
-            open_url_command,
+            open_with_command,
         })
     }
 }
