@@ -403,8 +403,18 @@ impl Config {
     fn read() -> anyhow::Result<Self> {
         let config_dir = config_dir()?;
         let config_file_path = config_dir.join("config");
-        let config_file = File::open(&config_file_path).with_context(|| {
-            format!("Failed to open config file {}", config_file_path.display())
+        let config_file = File::open(&config_file_path).map_err(|error| {
+            if error.kind() == io::ErrorKind::NotFound {
+                anyhow!(
+                    "Config file not found, please create a config file at {}",
+                    config_file_path.display()
+                )
+            } else {
+                anyhow::Error::from(error).context(format!(
+                    "Failed to open config file at {}",
+                    config_file_path.display()
+                ))
+            }
         })?;
         let reader = BufReader::new(config_file);
         let mut feeds = Vec::new();
@@ -466,4 +476,3 @@ fn is_valid_feed_name(name: &str) -> bool {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
-
