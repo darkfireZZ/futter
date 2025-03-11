@@ -31,11 +31,14 @@ use {
     },
 };
 
+/// Print an error message to stderr
 macro_rules! error {
     ($($arg:tt)*) => {
         eprintln!("ERROR: {}", format!($($arg)*));
     };
 }
+
+// ================= Main Functions ================= //
 
 fn main() {
     if let Err(error) = run() {
@@ -155,196 +158,7 @@ fn run() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn home_dir() -> anyhow::Result<PathBuf> {
-    env::var_os("HOME")
-        .map(PathBuf::from)
-        .ok_or_else(|| anyhow!("Failed to read $HOME environment variable"))
-}
-
-fn config_dir() -> anyhow::Result<PathBuf> {
-    home_dir().map(|home| home.join(".config/futter"))
-}
-
-fn scripts_dir() -> anyhow::Result<PathBuf> {
-    config_dir().map(|dir| dir.join("scripts"))
-}
-
-fn seen_path() -> anyhow::Result<PathBuf> {
-    persistence_dir().map(|dir| dir.join("seen"))
-}
-
-fn unread_path() -> anyhow::Result<PathBuf> {
-    persistence_dir().map(|dir| dir.join("unread"))
-}
-
-fn persistence_dir() -> anyhow::Result<PathBuf> {
-    home_dir().map(|home| home.join(".futter"))
-}
-
-fn is_valid_feed_name(name: &str) -> bool {
-    name.starts_with(|c: char| c.is_ascii_alphabetic())
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-}
-
-fn read_seen_entries() -> anyhow::Result<HashSet<String>> {
-    let seen_entries_path = seen_path()?;
-    let seen_entries_file = match File::open(&seen_entries_path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Ok(HashSet::new());
-        }
-        Err(err) => {
-            return Err(err).context(format!(
-                "Failed to open file {}",
-                seen_entries_path.display()
-            ));
-        }
-    };
-    BufReader::new(seen_entries_file)
-        .lines()
-        .collect::<Result<HashSet<_>, _>>()
-        .with_context(|| format!("Failed to read file {}", seen_entries_path.display()))
-}
-
-fn write_seen_entries(seen_entries: &HashSet<String>) -> anyhow::Result<()> {
-    let seen_entries_path = seen_path()?;
-    let seen_entries_file = File::create(&seen_entries_path).with_context(|| {
-        format!(
-            "Failed to open or create file {}",
-            seen_entries_path.display()
-        )
-    })?;
-    let mut writer = BufWriter::new(seen_entries_file);
-    for entry in seen_entries {
-        writeln!(writer, "{entry}")
-            .with_context(|| format!("Failed to write to file {}", seen_entries_path.display()))?;
-    }
-    Ok(())
-}
-
-fn read_unread_entries() -> anyhow::Result<Vec<UnreadEntry>> {
-    let unread_entries_path = unread_path()?;
-    let unread_entries_file = File::open(&unread_entries_path)
-        .with_context(|| format!("Failed to open file {}", unread_entries_path.display()))?;
-    BufReader::new(unread_entries_file)
-        .lines()
-        .map(|line| {
-            let line = line.with_context(|| {
-                format!("Failed to read file {}", unread_entries_path.display())
-            })?;
-            let (feed, url) = line
-                .split_once(' ')
-                .ok_or_else(|| anyhow!("Unread entries file is malformed"))?;
-            Ok(UnreadEntry {
-                feed: feed.to_string(),
-                url: url.trim_ascii_start().to_string(),
-            })
-        })
-        .collect()
-}
-
-fn write_unread_entries(unread_entries: &[UnreadEntry]) -> anyhow::Result<()> {
-    let unread_path = unread_path()?;
-    let unread_entries_file = File::create(&unread_path)
-        .with_context(|| format!("Failed to open or create file {}", unread_path.display()))?;
-    let mut writer = BufWriter::new(unread_entries_file);
-    for entry in unread_entries {
-        writeln!(writer, "{} {}", entry.feed, entry.url)
-            .with_context(|| format!("Failed to write to file {}", unread_path.display()))?;
-    }
-    Ok(())
-}
-
-#[derive(Debug)]
-struct UnreadEntry {
-    feed: String,
-    url: String,
-}
-
-#[derive(Debug)]
-struct Config {
-    feeds: Vec<Feed>,
-    open_url_command: Option<String>,
-}
-
-impl Config {
-    fn open_url(&self, url: &str) -> anyhow::Result<()> {
-        let status = match &self.open_url_command {
-            Some(command) => process::Command::new("sh")
-                .arg("-c")
-                .arg(format!("{command} {url}"))
-                .status(),
-            None => process::Command::new("xdg-open").arg(url).status(),
-        };
-        let status = status.with_context(|| format!("Failed to open URL {url}"))?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(anyhow!(
-                "Failed to open URL {url}: Process exited with status {status}"
-            ))
-        }
-    }
-
-    fn read() -> anyhow::Result<Self> {
-        let config_dir = config_dir()?;
-        let config_file_path = config_dir.join("config");
-        let config_file = File::open(&config_file_path).with_context(|| {
-            format!("Failed to open config file {}", config_file_path.display())
-        })?;
-        let reader = BufReader::new(config_file);
-        let mut feeds = Vec::new();
-        let mut open_url_command = None;
-        for (line_number, line) in reader.lines().enumerate().map(|(i, l)| (i + 1, l)) {
-            let line = line?;
-            // Remove comments and trim whitespace
-            let line = line
-                .split_once('#')
-                .map_or(line.as_str(), |(line, _)| line)
-                .trim();
-            if line.is_empty() {
-                continue;
-            }
-            let (command, args) = line
-                .split_once(' ')
-                .ok_or_else(|| anyhow!("Invalid line: {line_number}"))?;
-            let args = args.trim_ascii_start();
-            match command {
-                "feed" => {
-                    let (name, shell_command) = args
-                        .split_once(' ')
-                        .ok_or_else(|| anyhow!("Invalid feed definition ({line_number})"))?;
-                    if !is_valid_feed_name(name) {
-                        bail!("Invalid feed name ({line_number}): {name}");
-                    }
-                    feeds.push(Feed {
-                        name: name.to_string(),
-                        shell_command: shell_command.to_string(),
-                    });
-                }
-                "open-url" => {
-                    if open_url_command.is_some() {
-                        bail!("Duplicate open-url command ({line_number})");
-                    }
-                    open_url_command = Some(args.to_string());
-                }
-                _ => bail!("Invalid command ({line_number}): {command}"),
-            }
-        }
-        Ok(Self {
-            feeds,
-            open_url_command,
-        })
-    }
-}
-
-#[derive(Debug)]
-struct Feed {
-    name: String,
-    shell_command: String,
-}
+// ================= Command Line Interface Definition ================= //
 
 #[derive(Parser)]
 struct Cli {
@@ -443,3 +257,203 @@ impl FromStr for OpenEntry {
         }
     }
 }
+
+// ================= Directory "Constants" ================= //
+
+fn home_dir() -> anyhow::Result<PathBuf> {
+    env::var_os("HOME")
+        .map(PathBuf::from)
+        .ok_or_else(|| anyhow!("Failed to read $HOME environment variable"))
+}
+
+fn config_dir() -> anyhow::Result<PathBuf> {
+    home_dir().map(|home| home.join(".config/futter"))
+}
+
+fn scripts_dir() -> anyhow::Result<PathBuf> {
+    config_dir().map(|dir| dir.join("scripts"))
+}
+
+fn seen_path() -> anyhow::Result<PathBuf> {
+    persistence_dir().map(|dir| dir.join("seen"))
+}
+
+fn unread_path() -> anyhow::Result<PathBuf> {
+    persistence_dir().map(|dir| dir.join("unread"))
+}
+
+fn persistence_dir() -> anyhow::Result<PathBuf> {
+    home_dir().map(|home| home.join(".futter"))
+}
+
+// ================= File I/O Functions ================= //
+
+fn read_seen_entries() -> anyhow::Result<HashSet<String>> {
+    let seen_entries_path = seen_path()?;
+    let seen_entries_file = match File::open(&seen_entries_path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(HashSet::new());
+        }
+        Err(err) => {
+            return Err(err).context(format!(
+                "Failed to open file {}",
+                seen_entries_path.display()
+            ));
+        }
+    };
+    BufReader::new(seen_entries_file)
+        .lines()
+        .collect::<Result<HashSet<_>, _>>()
+        .with_context(|| format!("Failed to read file {}", seen_entries_path.display()))
+}
+
+fn write_seen_entries(seen_entries: &HashSet<String>) -> anyhow::Result<()> {
+    let seen_entries_path = seen_path()?;
+    let seen_entries_file = File::create(&seen_entries_path).with_context(|| {
+        format!(
+            "Failed to open or create file {}",
+            seen_entries_path.display()
+        )
+    })?;
+    let mut writer = BufWriter::new(seen_entries_file);
+    for entry in seen_entries {
+        writeln!(writer, "{entry}")
+            .with_context(|| format!("Failed to write to file {}", seen_entries_path.display()))?;
+    }
+    Ok(())
+}
+
+#[derive(Debug)]
+struct UnreadEntry {
+    feed: String,
+    url: String,
+}
+
+fn read_unread_entries() -> anyhow::Result<Vec<UnreadEntry>> {
+    let unread_entries_path = unread_path()?;
+    let unread_entries_file = File::open(&unread_entries_path)
+        .with_context(|| format!("Failed to open file {}", unread_entries_path.display()))?;
+    BufReader::new(unread_entries_file)
+        .lines()
+        .map(|line| {
+            let line = line.with_context(|| {
+                format!("Failed to read file {}", unread_entries_path.display())
+            })?;
+            let (feed, url) = line
+                .split_once(' ')
+                .ok_or_else(|| anyhow!("Unread entries file is malformed"))?;
+            Ok(UnreadEntry {
+                feed: feed.to_string(),
+                url: url.trim_ascii_start().to_string(),
+            })
+        })
+        .collect()
+}
+
+fn write_unread_entries(unread_entries: &[UnreadEntry]) -> anyhow::Result<()> {
+    let unread_path = unread_path()?;
+    let unread_entries_file = File::create(&unread_path)
+        .with_context(|| format!("Failed to open or create file {}", unread_path.display()))?;
+    let mut writer = BufWriter::new(unread_entries_file);
+    for entry in unread_entries {
+        writeln!(writer, "{} {}", entry.feed, entry.url)
+            .with_context(|| format!("Failed to write to file {}", unread_path.display()))?;
+    }
+    Ok(())
+}
+
+// ================= Config File ================= //
+
+#[derive(Debug)]
+struct Config {
+    feeds: Vec<Feed>,
+    open_url_command: Option<String>,
+}
+
+impl Config {
+    fn open_url(&self, url: &str) -> anyhow::Result<()> {
+        let status = match &self.open_url_command {
+            Some(command) => process::Command::new("sh")
+                .arg("-c")
+                .arg(format!("{command} {url}"))
+                .status(),
+            None => process::Command::new("xdg-open").arg(url).status(),
+        };
+        let status = status.with_context(|| format!("Failed to open URL {url}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(anyhow!(
+                "Failed to open URL {url}: Process exited with status {status}"
+            ))
+        }
+    }
+
+    fn read() -> anyhow::Result<Self> {
+        let config_dir = config_dir()?;
+        let config_file_path = config_dir.join("config");
+        let config_file = File::open(&config_file_path).with_context(|| {
+            format!("Failed to open config file {}", config_file_path.display())
+        })?;
+        let reader = BufReader::new(config_file);
+        let mut feeds = Vec::new();
+        let mut open_url_command = None;
+        for (line_number, line) in reader.lines().enumerate().map(|(i, l)| (i + 1, l)) {
+            let line = line?;
+            // Remove comments and trim whitespace
+            let line = line
+                .split_once('#')
+                .map_or(line.as_str(), |(line, _)| line)
+                .trim();
+            if line.is_empty() {
+                continue;
+            }
+            let (command, args) = line
+                .split_once(' ')
+                .ok_or_else(|| anyhow!("Invalid line: {line_number}"))?;
+            let args = args.trim_ascii_start();
+            match command {
+                "feed" => {
+                    let (name, shell_command) = args
+                        .split_once(' ')
+                        .ok_or_else(|| anyhow!("Invalid feed definition ({line_number})"))?;
+                    if !is_valid_feed_name(name) {
+                        bail!("Invalid feed name ({line_number}): {name}");
+                    }
+                    feeds.push(Feed {
+                        name: name.to_string(),
+                        shell_command: shell_command.to_string(),
+                    });
+                }
+                "open-url" => {
+                    if open_url_command.is_some() {
+                        bail!("Duplicate open-url command ({line_number})");
+                    }
+                    open_url_command = Some(args.to_string());
+                }
+                _ => bail!("Invalid command ({line_number}): {command}"),
+            }
+        }
+        Ok(Self {
+            feeds,
+            open_url_command,
+        })
+    }
+}
+
+// ================= Feed Struct ================= //
+
+#[derive(Debug)]
+struct Feed {
+    name: String,
+    shell_command: String,
+}
+
+fn is_valid_feed_name(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphabetic())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
