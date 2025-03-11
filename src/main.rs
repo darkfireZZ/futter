@@ -42,7 +42,7 @@ macro_rules! error {
 
 fn main() {
     if let Err(error) = run() {
-        error!("{error}");
+        error!("{error:?}");
         process::exit(1);
     }
 }
