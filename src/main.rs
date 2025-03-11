@@ -332,8 +332,18 @@ struct UnreadEntry {
 
 fn read_unread_entries() -> anyhow::Result<Vec<UnreadEntry>> {
     let unread_entries_path = unread_path()?;
-    let unread_entries_file = File::open(&unread_entries_path)
-        .with_context(|| format!("Failed to open file {}", unread_entries_path.display()))?;
+    let unread_entries_file = match File::open(&unread_entries_path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(Vec::new());
+        }
+        Err(err) => {
+            return Err(err).context(format!(
+                "Failed to open file {}",
+                unread_entries_path.display()
+            ));
+        }
+    };
     BufReader::new(unread_entries_file)
         .lines()
         .map(|line| {
