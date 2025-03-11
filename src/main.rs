@@ -23,7 +23,7 @@ use {
     std::{
         collections::HashSet,
         env,
-        fs::{self, File, OpenOptions},
+        fs::{self, File},
         io::{self, BufRead, BufReader, BufWriter, Write},
         path::PathBuf,
         process::{self, Stdio},
@@ -31,9 +31,15 @@ use {
     },
 };
 
+macro_rules! error {
+    ($($arg:tt)*) => {
+        eprintln!("ERROR: {}", format!($($arg)*));
+    };
+}
+
 fn main() {
     if let Err(error) = run() {
-        eprintln!("Error: {error}");
+        error!("{error}");
         process::exit(1);
     }
 }
@@ -88,23 +94,9 @@ fn run() -> anyhow::Result<()> {
             write_unread_entries(&unread_entries)?;
         }
         Command::Update => {
-            let seen_entries = read_seen_entries()?;
-            let seen_entries_path = seen_path()?;
-            let seen_entries_file = OpenOptions::new()
-                .append(true)
-                .create(true)
-                .open(&seen_entries_path)
-                .with_context(|| format!("Failed to open file {}", seen_entries_path.display()))?;
-            let mut seen_entries_writer = BufWriter::new(seen_entries_file);
-            let unread_entries_path = unread_path()?;
-            let unread_entries_file = OpenOptions::new()
-                .append(true)
-                .create(true)
-                .open(&unread_entries_path)
-                .with_context(|| {
-                    format!("Failed to open file {}", unread_entries_path.display())
-                })?;
-            let mut unread_entries_writer = BufWriter::new(unread_entries_file);
+            let mut seen_entries = read_seen_entries()?;
+            let mut unread_entries = read_unread_entries()?;
+            // Prepend the futter scripts directory to the PATH environment variable
             let mut path = scripts_dir()?.into_os_string();
             if let Some(old_path) = env::var_os("PATH") {
                 path.push(":");
@@ -112,40 +104,51 @@ fn run() -> anyhow::Result<()> {
             }
             let mut count = 0;
             for feed in &config.feeds {
-                let output = process::Command::new("sh")
+                let output = match process::Command::new("sh")
                     .arg("-c")
                     .arg(&feed.shell_command)
                     .env("PATH", &path)
                     .stdout(Stdio::piped())
                     .spawn()
                     .and_then(process::Child::wait_with_output)
-                    .with_context(|| format!("Failed to update feed {}", feed.name))?;
+                {
+                    Ok(output) => output,
+                    Err(error) => {
+                        error!("Failed to update feed {}: {error}", feed.name);
+                        continue;
+                    }
+                };
 
                 if !output.status.success() {
-                    bail!(
-                        "Failed to update feed {}: {}",
-                        feed.name,
-                        String::from_utf8_lossy(&output.stderr)
-                    );
+                    error!("Failed to update feed {}", feed.name);
+                    continue;
                 }
 
                 for url in output.stdout.lines() {
                     // This could raise an error if the output is not valid UTF-8
-                    let url = url
-                        .with_context(|| format!("Failed to read line from feed {}", feed.name))?;
+                    let url = match url {
+                        Ok(url) => url,
+                        Err(error) => {
+                            error!("Failed to read line from feed {}: {error}", feed.name);
+                            continue;
+                        }
+                    };
                     if seen_entries.contains(&url) {
                         continue;
                     }
-
                     count += 1;
-                    writeln!(seen_entries_writer, "{url}").with_context(|| {
-                        format!("Failed to write to file {}", seen_entries_path.display())
-                    })?;
-                    writeln!(unread_entries_writer, "{} {url}", feed.name).with_context(|| {
-                        format!("Failed to write to file {}", unread_entries_path.display())
-                    })?;
+                    seen_entries.insert(url.clone());
+                    unread_entries.push(UnreadEntry {
+                        feed: feed.name.clone(),
+                        url,
+                    });
                 }
             }
+            // We first want to write the unread entries.
+            // If we were to first write the seen entries and then fail to write the unread
+            // entries, the user would never be able to see the new entries.
+            write_unread_entries(&unread_entries)?;
+            write_seen_entries(&seen_entries)?;
             println!("Added {count} new entries");
         }
     }
@@ -205,6 +208,22 @@ fn read_seen_entries() -> anyhow::Result<HashSet<String>> {
         .with_context(|| format!("Failed to read file {}", seen_entries_path.display()))
 }
 
+fn write_seen_entries(seen_entries: &HashSet<String>) -> anyhow::Result<()> {
+    let seen_entries_path = seen_path()?;
+    let seen_entries_file = File::create(&seen_entries_path).with_context(|| {
+        format!(
+            "Failed to open or create file {}",
+            seen_entries_path.display()
+        )
+    })?;
+    let mut writer = BufWriter::new(seen_entries_file);
+    for entry in seen_entries {
+        writeln!(writer, "{entry}")
+            .with_context(|| format!("Failed to write to file {}", seen_entries_path.display()))?;
+    }
+    Ok(())
+}
+
 fn read_unread_entries() -> anyhow::Result<Vec<UnreadEntry>> {
     let unread_entries_path = unread_path()?;
     let unread_entries_file = File::open(&unread_entries_path)
@@ -228,13 +247,11 @@ fn read_unread_entries() -> anyhow::Result<Vec<UnreadEntry>> {
 
 fn write_unread_entries(unread_entries: &[UnreadEntry]) -> anyhow::Result<()> {
     let unread_path = unread_path()?;
-    let mut unread_entries_file = OpenOptions::new()
-        .write(true)
-        .truncate(true)
-        .open(&unread_path)
-        .with_context(|| format!("Failed to open file {}", unread_path.display()))?;
+    let unread_entries_file = File::create(&unread_path)
+        .with_context(|| format!("Failed to open or create file {}", unread_path.display()))?;
+    let mut writer = BufWriter::new(unread_entries_file);
     for entry in unread_entries {
-        writeln!(unread_entries_file, "{} {}", entry.feed, entry.url)
+        writeln!(writer, "{} {}", entry.feed, entry.url)
             .with_context(|| format!("Failed to write to file {}", unread_path.display()))?;
     }
     Ok(())
