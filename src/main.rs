@@ -1,5 +1,4 @@
-// TODO: Add documentation
-//#![doc = include_str!("../README.md")]
+#![doc = include_str!("../README.md")]
 #![deny(unsafe_code)]
 #![warn(
     clippy::all,
