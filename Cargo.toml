@@ -2,6 +2,12 @@
 name = "futter"
 version = "0.1.0"
 edition = "2024"
+license = "UNLICENSE"
+categories = [ "command-line-utilities" ]
+keywords = [ "rss", "atom", "feed", "cli" ]
+repository = "https://codeberg.org/darkfire/futter"
+readme = "README.md"
+description = "A very minimal command-line RSS/Atom feed reader."
 
 [dependencies]
 anyhow = "1.0.97"

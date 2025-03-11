@@ -1,3 +1,23 @@
+// TODO: Add documentation
+//#![doc = include_str!("../README.md")]
+#![deny(unsafe_code)]
+#![warn(
+    clippy::all,
+    clippy::pedantic,
+    clippy::absolute_paths,
+    clippy::allow_attributes_without_reason,
+    clippy::cargo,
+    clippy::dbg_macro,
+    clippy::exit,
+    clippy::todo,
+    clippy::unimplemented,
+    clippy::unwrap_used,
+    missing_debug_implementations,
+    // TODO: Enable
+    // missing_docs
+)]
+#![allow(clippy::too_many_lines, reason = "I occasionally like long functions")]
+
 use {
     anyhow::{Context, anyhow, bail},
     clap::{Parser, Subcommand},
@@ -5,7 +25,7 @@ use {
         collections::HashSet,
         env,
         fs::{self, File, OpenOptions},
-        io::{BufRead, BufReader, BufWriter, Write},
+        io::{self, BufRead, BufReader, BufWriter, Write},
         path::PathBuf,
         process::{self, Stdio},
         str::FromStr,
@@ -92,7 +112,7 @@ pub fn run() -> anyhow::Result<()> {
                     .env("PATH", &path)
                     .stdout(Stdio::piped())
                     .spawn()
-                    .and_then(|child| child.wait_with_output())
+                    .and_then(process::Child::wait_with_output)
                     .with_context(|| format!("Failed to update feed {}", feed.name))?;
 
                 if !output.status.success() {
@@ -163,7 +183,7 @@ fn read_seen_entries() -> anyhow::Result<HashSet<String>> {
     let seen_entries_path = seen_path()?;
     let seen_entries_file = match File::open(&seen_entries_path) {
         Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return Ok(HashSet::new());
         }
         Err(err) => {
@@ -235,7 +255,7 @@ impl Config {
                 .status(),
             None => process::Command::new("xdg-open").arg(url).status(),
         };
-        let status = status.with_context(|| format!("Failed to open URL {}", url))?;
+        let status = status.with_context(|| format!("Failed to open URL {url}"))?;
         if status.success() {
             Ok(())
         } else {
@@ -259,8 +279,7 @@ impl Config {
             // Remove comments and trim whitespace
             let line = line
                 .split_once('#')
-                .map(|(line, _)| line)
-                .unwrap_or(&line)
+                .map_or(line.as_str(), |(line, _)| line)
                 .trim();
             if line.is_empty() {
                 continue;
@@ -280,14 +299,13 @@ impl Config {
                     feeds.push(Feed {
                         name: name.to_string(),
                         shell_command: shell_command.to_string(),
-                    })
+                    });
                 }
                 "open-url" => {
                     if open_url_command.is_some() {
                         bail!("Duplicate open-url command ({line_number})");
-                    } else {
-                        open_url_command = Some(args.to_string());
                     }
+                    open_url_command = Some(args.to_string());
                 }
                 _ => bail!("Invalid command ({line_number}): {command}"),
             }
