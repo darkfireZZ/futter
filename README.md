@@ -20,6 +20,20 @@ The only things `futter` does are
 I wrote [`feed2urls`](https://codeberg.org/darkfire/feed2urls) to extract a list of URLs from RSS and Atom feeds.
 You can use it along with `futter` to parse feeds.
 
+## Installation
+
+To install `futter`, you need to have `cargo` installed.
+If you don't have `cargo` installed, you can install it by following the
+instructions at
+<https://doc.rust-lang.org/cargo/getting-started/installation.html>.
+
+After you have `cargo` installed, you can install `futter` by running the
+following command:
+
+```sh
+cargo install futter
+```
+
 ## Documentation
 
 This README is the complete documentation for `futter`.
