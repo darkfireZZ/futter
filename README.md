@@ -17,7 +17,7 @@ The only things `futter` does are
  - Run the feed programs to update the lists
  - Open URLs in a browser (or anywhere else you like)
 
-I wrote [`feed2urls`](https://codeberg.org/darkfire/feed2urls) to extract a list of URLs from RSS and Atom feeds.
+I wrote [`feed2urls`](https://github.com/darkfireZZ/feed2urls) to extract a list of URLs from RSS and Atom feeds.
 You can use it along with `futter` to parse feeds.
 
 ## Installation
@@ -72,7 +72,7 @@ So, the following line defines a feed called `lowtechmag` that fetches the feed 
 ```sh
 feed lowtechmag curl https://solar.lowtechmagazine.com/posts/index.xml | feed2urls
 ```
-In this case, we use `curl` to fetch the feed and [`feed2urls`](https://codeberg.org/darkfire/feed2urls) to extract a list of URLs from the feed.
+In this case, we use `curl` to fetch the feed and [`feed2urls`](https://github.com/darkfireZZ/feed2urls) to extract a list of URLs from the feed.
 
 We can also define a `custom` feed that uses a custom script to generate a list of URLs.
 ```sh

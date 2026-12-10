@@ -5,7 +5,7 @@ edition = "2024"
 license = "Unlicense"
 categories = [ "command-line-utilities" ]
 keywords = [ "rss", "atom", "feed", "cli" ]
-repository = "https://codeberg.org/darkfire/futter"
+repository = "https://github.com/darkfireZZ/futter"
 readme = "README.md"
 description = "A very minimal command-line RSS/Atom feed reader."
 
